@@ -22,8 +22,17 @@ from pydantic import BaseModel
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
+# Primary provider: AI Pipe (IITM course proxy, OpenAI-compatible).
+#   Get the token from https://aipipe.org/login
+AIPIPE_TOKEN = os.environ.get("AIPIPE_TOKEN", "")
+AIPIPE_BASE_URL = os.environ.get(
+    "AIPIPE_BASE_URL", "https://aipipe.org/openrouter/v1"
+)
+# Vision-capable model routed via OpenRouter through AI Pipe.
+AIPIPE_MODEL = os.environ.get("AIPIPE_MODEL", "openai/gpt-4o-mini")
+
+# Optional fallback provider: Google Gemini direct.
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-# gemini-2.0-flash is fast, cheap and strong at chart/table reading.
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 GEMINI_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -117,6 +126,42 @@ def _postprocess(answer: str) -> str:
     return candidate
 
 
+async def _ask_aipipe(image_b64: str, mime: str, question: str) -> str:
+    """Query an OpenAI-compatible vision model via the AI Pipe proxy."""
+    payload = {
+        "model": AIPIPE_MODEL,
+        "temperature": 0,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": f"Question: {question}"},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{mime};base64,{image_b64}"
+                        },
+                    },
+                ],
+            },
+        ],
+    }
+    async with httpx.AsyncClient(timeout=90) as client:
+        resp = await client.post(
+            f"{AIPIPE_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {AIPIPE_TOKEN}"},
+            json=payload,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+    try:
+        return data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError):
+        return ""
+
+
 async def _ask_gemini(image_b64: str, mime: str, question: str) -> str:
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
@@ -156,15 +201,32 @@ async def root():
     }
 
 
+def _active_provider() -> str:
+    if AIPIPE_TOKEN:
+        return "aipipe"
+    if GEMINI_API_KEY:
+        return "gemini"
+    return ""
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "model_configured": bool(GEMINI_API_KEY)}
+    provider = _active_provider()
+    return {
+        "status": "ok",
+        "model_configured": bool(provider),
+        "provider": provider or None,
+        "model": AIPIPE_MODEL if provider == "aipipe" else (
+            GEMINI_MODEL if provider == "gemini" else None
+        ),
+    }
 
 
 @app.post("/answer-image")
 async def answer_image(req: AnswerRequest):
-    if not GEMINI_API_KEY:
-        return {"answer": "", "error": "GEMINI_API_KEY not configured"}
+    provider = _active_provider()
+    if not provider:
+        return {"answer": "", "error": "no model configured (set AIPIPE_TOKEN or GEMINI_API_KEY)"}
 
     cleaned = _clean_base64(req.image_base64)
     try:
@@ -173,11 +235,14 @@ async def answer_image(req: AnswerRequest):
         return {"answer": "", "error": "invalid base64 image"}
 
     mime = _detect_mime(raw)
-    # Re-encode to guarantee clean, unpadded-free base64 for Gemini.
+    # Re-encode to guarantee clean base64 for the model.
     clean_b64 = base64.b64encode(raw).decode("ascii")
 
     try:
-        raw_answer = await _ask_gemini(clean_b64, mime, req.question)
+        if provider == "aipipe":
+            raw_answer = await _ask_aipipe(clean_b64, mime, req.question)
+        else:
+            raw_answer = await _ask_gemini(clean_b64, mime, req.question)
     except httpx.HTTPStatusError as exc:
         return {"answer": "", "error": f"model error: {exc.response.text}"}
     except Exception as exc:  # noqa: BLE001

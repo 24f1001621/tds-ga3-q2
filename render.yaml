@@ -8,7 +8,7 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
-      - key: GEMINI_API_KEY
+      - key: AIPIPE_TOKEN
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-2.0-flash
+      - key: AIPIPE_MODEL
+        value: openai/gpt-4o-mini
