@@ -11,4 +11,6 @@ services:
       - key: AIPIPE_TOKEN
         sync: false
       - key: AIPIPE_MODEL
-        value: openai/gpt-4o-mini
+        value: gpt-4o-mini
+      - key: AIPIPE_BASE_URL
+        value: https://aipipe.org/openai/v1

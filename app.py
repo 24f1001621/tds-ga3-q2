@@ -26,10 +26,10 @@ from pydantic import BaseModel
 #   Get the token from https://aipipe.org/login
 AIPIPE_TOKEN = os.environ.get("AIPIPE_TOKEN", "")
 AIPIPE_BASE_URL = os.environ.get(
-    "AIPIPE_BASE_URL", "https://aipipe.org/openrouter/v1"
+    "AIPIPE_BASE_URL", "https://aipipe.org/openai/v1"
 )
-# Vision-capable model routed via OpenRouter through AI Pipe.
-AIPIPE_MODEL = os.environ.get("AIPIPE_MODEL", "openai/gpt-4o-mini")
+# Vision-capable model proxied directly to OpenAI through AI Pipe.
+AIPIPE_MODEL = os.environ.get("AIPIPE_MODEL", "gpt-4o-mini")
 
 # Optional fallback provider: Google Gemini direct.
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
